@@ -13,626 +13,246 @@ class: title
 count: false
 
 .content[
-# .center[Coordinated Restore<br>at Checkpoint]
+# .center[OpenJDK Project CRaC]
 
-## .center[Быстрый старт OpenJDK]
+## .center[Проблемы и решения]
 
 .left.sign[Антон Козлов]
 ]
 
 ---
-# Проблемы
-
-Долгая инициализация
---
-
-* загрузка классов
---
-
-* инициализация классов
---
-
-* JIT-компиляция
-
---
-
-Обработка запросов - требует разогрева
-  * ... то же самое ...
-
---
-
-Окружение (контейнеры, embedded):
-* OC Linux
-* небыстрый процессор, мало ядер
-* медленный диск
-
---
-* конкуренция за ресуры
-
-???
-
-Цель: запустить Java приложение
-* как можно быстрее
-* готовое к работе
-* затратив как можно меньше процессорного времени
-
-  * недостаток ядер для фоновой компиляции
-  * долгая интерпретация, сбор статистики и JIT-компиляция
-
----
-# Технологии
-
-JIT
-
-(App) Class Data Sharing
-
-Ahead-of-Time compilation
-
-GraalVM Native image
-
----
-# Технологии
-
-JIT
-
-(App) Class Data Sharing
-
-Ahead-of-Time compilation
-
-**Coordinated Restore at Checkpoint (CRaC)**
-
-GraalVM Native image
-
-
-
----
-layout: true
-# CRIU
-
-CRIU: Checkpoint/Restore In Userspace
-* контейнеры: миграция, репликация,..
-<br>
-<br>
----
----
-
-* Checkpoint: сохранить состояние процесса
-
-.center[![:style height:100px](criu-1.drawio.png)]
-
----
-
-* Checkpoint: сохранить состояние процесса
-
-.center[![:style height:100px](criu-2.drawio.png)]
-
----
-
-* Checkpoint: сохранить состояние процесса
-
-.center[![:style height:90px](criu-3.drawio.png)]
-
---
-
-* Restore: создать процесс из сохраненного состояния
-
-.center[![:style height:100px](criu-r1.drawio.png)]
-
-
----
-layout: false
-
-# CRIU + Java
-
-Если мы подготовимся
-* проинициализируем Java приложение
-* разогреем JVM
-* сделаем checkpoint
-
-Тогда restore == старт
-* c загруженными и проинициализироваными классами
-* c готовыми JIT-компиляциями
-  * мы на пиковой производительности
 
 <!--
-Checkpoint: сохранить состояние процесса
-Restore: создать процесс из сохраненного состояния
-In Userspace
-Одно из основных назначений: миграция контейнеров
-Состояние дерева процессов
-Состояние или ссылки на окружение: файлов, каналов, сокетов, терминалов,..
+# План
 
-Checkpoint: сохранить состояние процесса
-Restore: создать процесс из сохраненного состояния
-In Userspace (на Linux, при наличии некоторых интерфейсов)
-Основное назначение: миграция контейнеров
-Состояние дерева процессов
-Состояние IPC механизмов: pipe’ов, сокетов, терминалов,..
-Требует root привилегий (используются потенциально опасные механизмы)
--
-Checkpoint - сохранить состояние процесса
-как coredump
-Restore - создать процесс из сохраненного состояния
-…
-In Userspace - по большей части в пользовательском режиме
-в ядре Linux есть вспомогательные функции
-Одно из основных назначений: миграция контейнеров
-Состояние дерева процессов
-Состояние IPC механизмов: pipe’ов, сокетов, терминалов,..
-Требует root привилегий (используются потенциально опасные механизмы)
--
-Посмотрим на coredump
-Память
-Треды
-Состояния
-Без:
-Файлов
-Ресурсов ОС (файловых дескрипторов, сокетов)
+* что такое CRaC, для чего нужен, немного о предшествующих попытках (CRaM)
+ * цель проекта
+ * пример, в чём профит (жава пример), возвращающееся состояние; но есть проблема
+
+* небольшой апдейт о поддержке 3rd-party библиотек
+* решённые и текущие проблемы
+ * в стандартной библиотеке: Security/RNG, ReferenceHandling, кеши Jar
+ 	* связь с API 
+	shawn mulan : security 
+ * как выглядит набор вспомогательных тулов
+* Низкий уровень: реализации без CRIU, две отладочные, одна в разработке
+* Новые примеры:
+  * быстрый javac
+  * AWS Lambda 
 -->
 
----
+# Старт Java
 
-# Пример
+* загрузка класса
+* интерпретация
+* ... повторить ...
+* где-то сбоку: JIT компилятор
 
-```java
-public class Test {
-    public static void main(String[] args) throws Exception {
-        for (int i = 1; i <= 3; ++i) {
-            System.out.println("Pre-compute something big " + i + "...");
-            Thread.sleep(1_000);
-        }
+`java -version`:
+* ~70ms (debug build)
+* ~100k байткодов
+* 1 JIT компиляция (С1, `java.lang.Object::<init>`)
 
-        System.out.println("Waiting for input");
-*       int c = System.in.read();
-        System.out.println("processing input: " + c);
-    }
-}
 ```
-[Christine Flood. Checkpointing Java from outside of Java](https://developers.redhat.com/blog/2020/10/15/checkpointing-java-from-outside-of-java/)
-
----
-# Пример
-
-```java
-public class Test {
-    public static void main(String[] args) throws Exception {
-        for (int i = 1; i <= 3; ++i) {
-            System.out.println("Pre-compute something big " + i + "...");
-            Thread.sleep(1_000);
-        }
-*       jdk.crac.Core.checkpointRestore();
-        System.out.println("Waiting for input");
-        int c = System.in.read();
-        System.out.println("processing input: " + c);
-    }
-}
-```
-
-[github.com/CRaC/docs](https://github.com/CRaC/docs#jdk)
-
-???
-
-DEMO
-
----
-# Пример Jetty 
-
-```java
-import org.eclipse.jetty.server.Server;
-
-class ServerManager {
-    Server server;
-
-    public ServerManager(int port, Handler handler) throws Exception {
-        server = new Server(8080);
-        server.setHandler(handler);
-        server.start();
-        jdk.crac.Core.checkpointRestore();
-    }
-}
+java -Xlog:class+path=info -XX:+CountBytecodes -XX:+PrintCompilation
+@ jdk-17-ga / jdk-17+35 / dfacda488bfbe2e11e8d607a6d08527710286982
 ```
 
 ---
-# Java + CRIU
 
-Внутреннее состояние
-* прошлая инициализация в неактуальных условиях
+`java` **`-Xshare:on`** `-version`:
+* ~70ms (debug build)
+* ~100k байткодов
+* 1 JIT компиляция (С1, `java.lang.Object::<init> `)
 
---
 
-Внешнее состояние 
-* конфликты при запуске нескольких экземпляров
-* повторная регистрация
-
----
-# Coordinated Restore at Checkpoint
-
-Приложение и Java вместе работают для Checkpoint/Restore
-
-* приложение управляет состоянием и ресурсами
-  * использует расширяемый механизм для оповещения
-  * может отменить Checkpoint
-
---
-
-* CRaC помогает находить опасные состояния
-  * обнаруживает ресурсы ОС
-      * сокеты
-      * открытые файлы
-      * межпроцессные взаимодействия
-  * может отменить Checkpoint
-
-???
-
-DEMO
+`java` **`-Xshare:off`** `-version`:
+* ~150ms (debug build)
+* ~900k (!) байткодов
+* ~130 (!) JIT компиляций:
+  * C1: 55
+  * C2: 2
 
 ---
-# Пример Jetty c CRaC API
+# Class Data Sharing
 
 ```java
-import jdk.crac.Context;
-import jdk.crac.Core;
-import jdk.crac.Resource;
-
-import org.eclipse.jetty.server.Server;
-
-class ServerManager implements Resource {
-    Server server;
-
-    @Override
-    public void beforeCheckpoint(Context<? extends Resource> context) throws Exception {
-        server.stop();
-    }
-
-    @Override
-    public void afterRestore(Context<? extends Resource> context) throws Exception {
-        server.start();
-    }
-
-    public ServerManager(int port, Handler handler) throws Exception {
-        ...
-        Core.getGlobalContext().register(this);
-    }
-}
+------------>
+```
+```java
+--- - --- -->
+   . .   .     skip
 ```
 
----
-class: center, middle
-
-![:style width:80%; margin-right:100px](startup0.png)
-
----
-class: center, middle
-
-![:style width:80%; margin-right:100px](startup.png)
+![](./cds.png)
 
 
 ---
-class: center, middle
-![Quarkus response time graph](quarkus0.png)
+# AppCDS
 
-???
+```java
+------------>
+```
+```java
+--- - --- -->
+   - -   -     reproduce 
+```
 
-DEMO
+JDK 10: JEP-310: Application Class-Data Sharing
+https://openjdk.java.net/jeps/310
+
+> Implementation
+> Platform and system class loaders: The HotSpot VM recognizes class-loading requests from the built-in platform and system class loaders. When these loaders request a class that exists in the CDS archive then the VM skips the usual class-file parsing and verification steps and loads the archived copied of the class.
 
 ---
-class: center, middle
-![Quarkus response time graph](quarkus.png)
+
+JDK 10: JEP-310: Application Class-Data Sharing
+
+> Custom class loaders: When a custom class loader invokes ClassLoader::defineClass, the VM attempts to match the contents of the class file with an archived class by comparing fingerprints of the class-file data. If a match is found, the VM skips the class-file parsing and verification steps and directly loads the archived copy of the class.
+
+https://2018.jbreak.ru/talks/76so01njvm2a0eqgagysm/
+
+https://simonis.github.io/JBreak2018/CDS/cds.xhtml#/
+
+JDK 13: JEP-350: Dynamic CDS Archives
+
+---
+# AOT
+
+```java
+------------>
+```
+```java
+   --------->
+---            precomputes
+```
+
 
 ---
 # CRaC
 
-* Сохранить образ программы, использовать для развертывания
-* Программа управляет состоянием
-* CRaC помогает находить проблемы при сохранении
-* Быстрое развертывание, Java не требует прогрева
-
----
-# Координация - сложно?
-
---
-
-Мы пользуемся фреймворками, библиотеками и часто не управляем ресурсами
-
---
-
-Координация требует удивительно мало кода
-* В “спокойном” режиме<!-- (событийно-ориентированное приложение ожидает запросы)-->: отпустить ресурс и приостанавливать доступ к нему
-
---
-* В “активном” режиме:<!-- (запросы исполняются прямо сейчас)-->
-  * блокировать Checkpoint, перейти в спокойное
-  * отменить Checkpoint
-  * предоставить mock для ресурса
-
---
-
-Может быть, этот код уже написан:
-* Fault-tolerance: восстанавление после ошибок
-
----
-# Proof-of-Concepts
-
-Фреймворки
-* Spring Boot (и другие на основе Tomcat Embed)
-* Quarkus
-* Micronaut
-
-Библиотеки
-* JDBC Connection Pool
-
-Приложения
-* Tomcat Catalina
-
-
-
----
-background-image: url(quarkus-patch.png)
-
----
-# API
-
-```java
-import jdk.crac.Core;
-import jdk.crac.Resource;
-```
-
-`jdk.crac` реализуется сборкой java-crac
-
-`javax.crac`?
-
---
-
-`org.crac` (библиотека)
-  * не зависит от JDK, не требует java-crac для сборки
-  * определяет наличие jdk.crac и javax.crac во время работы
-
----
-# Развёртывание
-
-.center[
-![:style max-height:450px](flow-1.drawio.png)
-]
-
----
-# Развёртывание
-
-.center[
-![:style max-height:395px](flow-2.drawio.png)
-]
-
----
-# Развёртывание
-
-.center[
-![:style max-height:450px](flow-3.drawio.png)
-]
-
-
----
-# API
-
-* Можно прервать checkpoint (beforeCheckpoint выбрасывает исключение)
-```
-@Override
-public void beforeCheckpoint(Context<? extends Resource> context) `throws Exception`;
-```
-
-* Можно восстановиться после restore (даже если afterRestore выбрасывает исключение)
-```
-@Override
-public void afterRestore(Context<? extends Resource> context) `throws Exception`;
-```
-
----
-# CRIU: Checkpoint
-
-.center[![:style width:800px; margin:160px](criu-checkpoint-0.drawio.png)]
-
----
-# CRIU: Checkpoint
-
-.center[![:style width:800px; margin:0px](criu-checkpoint-1.drawio.png)]
-
----
-# CRIU: Checkpoint
-
-.center[![:style width:800px; margin:0px](criu-checkpoint-2.drawio.png)]
-
----
-# CRIU: Checkpoint
-
-.center[![:style width:800px; margin:0px](criu-checkpoint-3.drawio.png)]
-
-
----
-# CRIU: Restore
-
-.center[![:style height:350px](criu-restore-1.drawio.png)]
-
----
-# CRIU: Restore
-
-.center[![:style height:350px](criu-restore-2.drawio.png)]
-
----
-# CRIU: Restore
-
-.center[![:style height:370px](criu-restore-3.drawio.png)]
-
-
-???
-
-PID
-
----
-# CRIU
-
-Процесс:
-* регистры потоков
-* общая память
-* контекст операционной системы
-
-Задачи:
-* сохранить весь контекст ОС
-* дерево процессов: `producer | filter`
-* активные сетевые соединения
-
-<!--CRaC помогает CRIU интерфейсом и реализацией-->
-
----
-# Координация с JVM
-
-beforeCheckpoint, afterRestore вызываются в указанных фазах.
-
-* Координированный checkpoint:
-  * beforeCheckpoint's
-  * safepoint:
-      * проверка состояния (дескрипторы,..)
-      * [подготовка JVM]
-      * ожидание restore
-      * CRIU checkpoint
-* Координированный restore:
-  * CRIU restore + оповещение JVM
-  * safepoint:
-      * конец ожидания
-      * [инициализация JVM]
-  * afterRestore's
-
----
-# Проблема: jcmd
-
-* jcmd/jps/... обнаруживают другие JVM с помощью специального файла
-  * `/tmp/hsperfdata_<user>/<pid>`
-  * `-XX:+UsePerfData`
-* файл удаляется при завершении VM
-
---
-
-Решение:
-* до checkpoint, сохраняем содержимое в память или другой файл
-* после restore, восстанавливаем файл
-
----
-# Проблема: размер образа
-
-![:style margin:20px 20px 20px 20px; max-width:80%](heap1.png)
-
-* выделяем много мусора до checkpoint
-* CRIU сохраняет полный образ процесса
-
---
-
-Решение:
-* чистые страницы не отличимы ещё не выделенных
-* CRIU не включает полностью чистые страницы в образ
-* делаем Full GC, после очищаем страницы с мусором
-
-![:style margin:20px; max-width:80%](heap2.png)
-
----
-# Проблема: время restore
-
-![:style margin:40px; max-width:50%](mem.png)
-
-* CRIU восстанавливает карту памяти
-* считывает из образа содержимое памяти
-* запускает процесс
-
---
-
-Решение(?): отображать образ лениво
-
-Поздние CRIU: опция lazy-pages
-
----
-# В будущем
-
-.middle.floatright[
-![](jvm-cr.drawio.png)
-]
-
-* управление загрузкой страниц
-  * предзагрузка критичных областей памяти
-  * сжатие образа
---
-
-* обновление предположений JVM
-  * сгенерированный код
-  * размер кучи
---
-
-* отказ от root привелегий для CRIU
-  * ptrace
-  <!--* не восстанавливать PID?-->
---
-
-* альтернативные С/R механизмы
-  * не-Linux ОС?
-
-[Dan Heidinga. Everyone wants fast startup](https://danheidinga.github.io/Everyone_wants_fast_startup/)
-
----
-# CRaC
-
-Time/space trade-off: разменять время на память
-
-* ahead-of-time native image:
-  * compile-time: проанализировать все пути исполнения
-  * статическая компиляция/profile-guided-optimization/динамическая рекомпиляция (VM)
-
-* CRaC:
-  * checkpoint: выполнить один конкретный путь исполнения
-  * полная JVM после Restore
-
----
-# Выводы: CRaC
-
-[github.com/CRaC](https://github.com/CRaC/docs#readme)
-* java-crac, linux-x86_64
-  * CRaC API
-  * реализация на CRIU
-* улучшенная CRIU
-* модифицированные фреймворки
-* примеры использования, тесты
-  * Jetty, Quarkus, Micronaut, Spring boot
-* user's & programmer's tutorials
-
-<br>
-<br>
-.right[[akozlov@azul.com](mailto:akozlov@azul.com)]
-
+![](./crac.png)
 
 <!--
+что такое CRaC, для чего нужен, немного о предшествующих попытках (CRaM)
 
-Ссылка
+Now in OpenJDK
 
-Текущее состояние
-
-работает 
-
-Где взять
-
-пробуйте вот так
-
-контакты
+CRaM -- proto Leyden?
 -->
+
 ---
-exclude: true
-# Context
+# Coordination
 
-Стандартная библиотека классов - пользователь CRaC API
+```java
+-----------
+           ->  continues
+```
+API
 
-Оповещение ресурсов по умолчанию в обратном порядке регистрации
-* Context -- ресурс-контейнер с переопределяемым порядком оповещения
-* JDKContext оповещает согласно вручную определенному приоритету
-* JDKContext регистрируется первым 
+* may
+* should
 
-sun.nio.ch.EPollSelectorImpl implements Resource
-* отпустить владемые epoll дескриптор и unix pipe
-* подход 1: mock реализация между beforeCheckpoint и afterRestore
-* подход 2: гарантировать отсутствие каналов в селекторе 
-  * обработать все каналы cначала (тоже ресурсы)
+
+---
+# Project CRaC
+
+Now in OpenJDK!
+https://openjdk.java.net/projects/crac/
+
+contributions are welcomed! 
+
+EA builds: https://crac.github.io/openjdk-builds/
+
+CRIU are versioned
+
+---
+# Trigger
+
+* jcmd
+* API
+
+---
+# API 
+
+Not opinated:
+* per object
+* per class
+* per module
+* per app
+
+Don't need if not required!
+* you may omit
+
+Weak references
+
+Static fields reinitializatoin
+
+Ordering
+
+strog refs once beforeCheckpoint
+
+---
+# Проблемы и решения
+
+Обзор патчей:
+ * в стандартной библиотеке: Security/RNG, ReferenceHandling, кеши Jar
+
+hands-on
+ * как выглядит набор вспомогательных тулов
+
+---
+
+* Provide arguments for restore  integrated
+* [TEST] check if some j.l.* methods time out on restore immediately  integrated
+* Ensure empty Reference Handler and Cleaners queues  integrated
+* Run native CRaC checks after failed beforeCheckpoint  integrated
+* Reseed NativePRNG on checkpoint restore  integrated
+* Reseed secure random on checkpoint restore  integrated
+* JDKResource priorities  integrated
+* Decouple JVM and CRIU  integrated
+* Merge jdk-17+35  ready rfr
+* 8273607: Import crac/jdk  integrated
+* Clear JarFileFactory cache on checkpoint  integrated
+
+---
+
+
+# internal
+
+* Disable recursive checkpoint  integrated
+* Collect CREngine child  integrated
+* Get tracing properties lazily  integrated
+* Disable non-buildable platforms in GHA  integrated
+* Fix NPE on ZipFile access  integrated
+
+# skip
+
+* add ThreadSleepOnCRPauseTest  oca
+* CRaC Critical Section API  ready
+
+---
+# pause / sim
+
+Низкий уровень: реализации без CRIU, две отладочные, одна в разработке
+
+minicriu ?
+
+---
+# быстрый javac
+
+---
+# AWS Lambda 
+
+---
+# github.com/crac
+
+небольшой апдейт о поддержке 3rd-party библиотек
+
+spring-boot
+
+micronaut
+
 
 
     </textarea>
