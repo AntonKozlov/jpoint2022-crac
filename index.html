@@ -21,243 +21,25 @@ count: false
 ]
 
 ---
-
-<!--
-# План
-
-* что такое CRaC, для чего нужен, немного о предшествующих попытках (CRaM)
- * цель проекта
- * пример, в чём профит (жава пример), возвращающееся состояние; но есть проблема
-
-* небольшой апдейт о поддержке 3rd-party библиотек
-* решённые и текущие проблемы
- * в стандартной библиотеке: Security/RNG, ReferenceHandling, кеши Jar
- 	* связь с API 
-	shawn mulan : security 
- * как выглядит набор вспомогательных тулов
-* Низкий уровень: реализации без CRIU, две отладочные, одна в разработке
-* Новые примеры:
-  * быстрый javac
-  * AWS Lambda 
--->
-
-# Проблема start-up
-<!--
-Java runtime is inherently dynamic (affects start-up)
-  - class loading
-  - dynamic code generation
-
-JIT fights it back (but affects warm-up):
-  - optimistic assumptions are made for better quality
-  - compilation quality / speed trade-off
--->
-
-Человек пишет:
-
-.halfmargin[
-```java
-class Main {
-    static void main(String[] args) {
-        println("... initialization ...");
-        Service.work();
-    }
-}
-
-class Service {
-    static {
-        Sytem.out.println("... service init ...");
-    }
-
-    void work() {
-        println("... hard work ...");
-    }
-}
-```
-]
-
-???
-
-На простом примере:
-
-человек видит это
-
-IDE подсказывает ошибки 
-
----
-name: prog
-# Проблема start-up
-
-JVM исполняет:
-
-.halfmargin[
-```java
-class Main {
-    static void main(String[] args) {
-*       println("... initialization ...");
-        invoke Service.work ()
-    }
-}
-```
-]
-
-???
-
-JVM видит подругому
-
-сначлаа она видит только один класс
-
-нaчинаем работать, исполняем main класс, печатаем строчку 
-
----
-name: prog
-# Проблема start-up
-
-JVM исполняет:
-
-.halfmargin[
-```java
-class Main {
-    static void main(String[] args) {
-        println("... initialization ...");
-*       invoke Service.work ()
-    }
-}
-```
-]
-
-???
-
----
-template: prog
-
-* найти загруженный класс
-???
-then we'll check if the target class is loaded, it's not
---
-
-* получить байткод:
-  - с файловой системы: JAR, ...
-???
-
-So we need to invoke a special java piece of code, java class loader.
-
-It's job is to get bytecodes of the class by a given name.
-
-Bytecodes may come from the filesystem, JAR file for example
-
-
-
---
-
-  - из сети
-???
-
-Or be loaded from network
---
-
-  - сгенерировать
-???
-
-Or a class loader may decide to generate bytecodes on the fly.
-
-the class loaded may be implemented in the standard library, or be a part of your application.
-
-This decision is solely in the logic of a particular application.
---
-
-* предоставить байткод в JVM
-  * верифицировать
-???
-
-Then bytecodes are provided to the JVM, since the VM cannot control the source of bytecodes, the first thing it does is checking that the bytecodes are well formed.
-
---
-
-  * подготовить к исполнению
-???
-
-If they are fine, some native memory can be allocated and bytecodes are layed down in a more appropriate way for execution.
-
----
-# Проблема start-up
-
-JVM исполняет:
-
-.halfmargin[
-```java
-class Main {
-    static void main(String[] args) {
-        println("... initialization ...");
-        invoke Service.work ()
-    }
-}
-
-class Service {
-    static {
-*       Sytem.out.println("... service init ...");
-    }
-
-    void work() {
-        println("... hard work ...");
-    }
-}
-```
-]
-
-* проинициализировать класс
-
-???
-
-Even after that, the Service class has a static initializer section that should be executed first
-
-
----
-# Проблема start-up
-
-JVM исполняет:
-.halfmargin[
-```java
-class Main {
-    static void main(String[] args) {
-        println("... initialization ...");
-        invoke Service.work ()
-    }
-}
-
-class Service {
-    static {
-        Sytem.out.println("... service init ...");
-    }
-
-    void work() {
-*       println("... hard work ...");
-    }
-}
-```
-]
-
-???
-
-Only after that we may proceed to executing the target method.
-
-
----
 # Проблема start-up
 
 .vert.center[
+![](time0.svg)
+]
+
+---
+# Проблема start-up
+
+<p style="margin-top : 2em">
+.center[
 ![](time.svg)
 ]
 
+* получить байткод лениво при первом обращении:
+  - с файловой системы: JAR, ...
+  - из сети
+  - сгенерировать
 
-???
-
-Graphically we can think about this as a timeline
-
-At some point a set of classes is loaded so that application can do something useful, for example process some user input.
-
-Let's say it is the point when Startup is Complete. 
-
-Although classes can be loaded after, as a part of the processing of the first request which may need more classed loaded, for simplicity let's say it's done here.
 
 ---
 # Проблема start-up / warm-up
@@ -266,24 +48,7 @@ Although classes can be loaded after, as a part of the processing of the first r
 ![](time1.svg)
 ]
 
-???
-
-Meanwhile, Just-in-Time compiler competes with application threads for CPU resource.
-
-It optimizes hot spots only, so there are high chances that JIT will compile utility methods and not the code of the application, because unlikely it is hot enough.
-
-But once the application starts processing some workload, the JIT compiler notices hot spot and optimize them.
-
-After some time, compiler activity ramps down, application reaches the maximum performance, for a particular set of classes loaded and a particular workload.
-
-And this is usually the point what you're really care about.
-
-So a part of the problem is that JIT needs the code of your application to optimize, but the code become availabe gradually.
-
-JIT cannot compile the code until it's loaded, 
-
-And it cannot look to the future and assume yet-unknown-classes, would they ever come.
-
+.center[JIT нужен байткод]
 ---
 # Class Data Sharing
 
@@ -294,7 +59,7 @@ And it cannot look to the future and assume yet-unknown-classes, would they ever
 ![](time-cds.svg)
 ]
 
-Class data sharing in the HotSpot VM (Volker Simonis, JBreak 2018)
+[Class data sharing in the HotSpot VM (Volker Simonis, JBreak 2018)](https://2018.jbreak.ru/en/talks/76so01njvm2a0eqgagysm/)
 
 JEP-350 (JDK 13): Dynamic CDS Archives
 
@@ -340,7 +105,7 @@ class-loading
 
 -->
 
-# AOT: Graal Native Image
+# AOT: GraalVM Native Image
 
 .center[
 ![](time-aot.svg)
@@ -348,6 +113,14 @@ class-loading
 
 ???
 
+Фундаментальную проблему решает статическим анализом
+
+Иногда анализ не проходит, и нужно граалю помогать
+
+Конфиг файлы, аннотации -- это метаязык, котороый объясняет Граалю, как ведёт себя жава код, сложный жава код, который опирается на динамические фичи свойства жавы
+
+
+<!--
 For some time already, there is an Ahead of Time compilation, and Graal Native Image is a real project implementing that.
 
 It relies on Closed World assumption, that allows to analyze and understand the program from the very start till the very end
@@ -365,7 +138,7 @@ Let's take a step back and think a bit about this.  AOT compliation is an implem
 Is this the only way to exploit the trade-off in fighting with the startup and warmup issues?
 
 It turns it's not
-
+-->
 ---
 <!--
 
@@ -678,26 +451,62 @@ class ResourceManager implements Resource {
 ```
 
 ---
-# Random и CRaC
+# `java.util.Random`
 
-`java.util.Random`
-* PseudoRandom Number Generator
-  * `random, state = f(state)`, `f` известна
+.center[![](./random.svg)]
+
 --
 
+* PseudoRandom Number Generator
+  * `random, state = f(state)`, `f` известна
 * никак не обрабатывается
   * seed устанвливается явно или неявно во время конструктора 
 
---
+---
+# `java.util.Random`
 
-`java.security.SecureRandom`
-* Cryptographically Strong RNG
-* seed очищается в beforeCheckpoint, берётся новый в afterRestore
-  * нельзя считать seed из файла образа
-  * нельзя предсказать seed после восстановления
+
+```java
+public class RandomUser {
+    final static Random rand = new Random();
+
+    @Override
+    void afterRestore() {
+        rand.setSeed((new Random()).nextLong());
+    }
+}
+```
+(Примерный код!)
+
+---
+# `java.security.SecureRandom`
+
+* нельзя считать seed из файла образа
+* нельзя предсказать seed после восстановления
 --
 
 * объект блокируется между beforeCheckpoint и afterRestore
+
+.halfmargin[
+```java
+    public void operation() {
+        lock.lock();
+        // ...
+        lock.unlock();
+    }
+    @Override
+    public void beforeCheckpoint(Context<? extends Resource> context) throws Exception {
+        lock.lock();
+        // ...
+    }
+    @Override
+    public void afterRestore(Context<? extends Resource> context) throws Exception {
+        // ...
+        lock.unlock();
+    }
+```
+]
+
 
 ---
 # NativePRNG
@@ -706,19 +515,61 @@ Cryptographically Strong RNG -- (?)RNG
 * для скорости: PRNG + энтропия
 * энтропия дорогая и имеет свойство заканчиваться
 * `j.s.SecureRandom`ы получают энтропию из NativePRNG
-  <!--* /dev/random, /dev/urandom на Linux-->
-  * нужно сделать Resource
+   * нужно сделать Resource
 
---
+![](./nativeprng.svg)
+
+  <!--* /dev/random, /dev/urandom на Linux-->
+  
+
+---
+
+.zeromargin.center[
+![](./nativeprng2.svg)
+]
+</div>
+
+<!--
 
 Блокировка NativePRNG схожа на `j.u.concurrent.locks.ReadWriteLock`
 * read lock -- во время исполнения методов объекта
 * write lock -- между beforeCheckpoing и afterRestore
+-->
+
+.halfmargin[
+```java
+    public void op1() {
+        rwLock.readLock().lock();
+        // ...
+        rwLock.readLock().unlock();
+    }
+    public void op2() {
+        rwLock.readLock().lock();
+        // ...
+        rwLock.readLock().unlock();
+    }
+    @Override
+    public void beforeCheckpoint(Context<? extends Resource> context) throws Exception {
+        rwLock.writeLock().lock();
+        // ...
+    }
+    @Override
+    public void afterRestore(Context<? extends Resource> context) throws Exception {
+        // ...
+        rwLock.writeLock().unlock();
+    }
+```
+]
+
 
 ---
-# Context
+# Context & JDKContext
 
 Упорядочение Resource
+
+```java
+    Core.getGlobalContext().register((Resrouce)r);
+```
 
 ```java
 public abstract class Context<R extends Resource> implements Resource {
@@ -727,19 +578,26 @@ public abstract class Context<R extends Resource> implements Resource {
 ```
 
 ```java
-    Core.getGlobalContext().register((Resrouce)r);
+public interface JDKResource extends Resource {
+    enum Priority { ... };
+    Priority getPriority();
+}
+
+public class JDKContext extends Context<JDKResource> {
+    int compare(Map.Entry<JDKResource, Void> o1, Map.Entry<JDKResource, Void> o2) {
+    }
+}
 ```
-
---
-
-`register()` создаёт слабую ссылку
-* не влияет на достижимость, объекты могут быть собраны GC
-* afterRestore гарантирован, если был вызван beforeCheckpoint
-
----
+<!--
 # JDKContext
 
 ```java
+public class JDKContext extends Context<JDKResource> {
+    int compare(Map.Entry<JDKResource, Void> o1, Map.Entry<JDKResource, Void> o2) {
+        return o1.getKey().getPriority().compareTo(o2.getKey().getPriority());
+    }
+}
+
 public interface JDKResource extends Resource {
     enum Priority {
         ...
@@ -747,7 +605,6 @@ public interface JDKResource extends Resource {
 
     Priority getPriority();
 ```
-<!--
 ```java
 public class JDKContext extends Context<JDKResource> {
     int compare(Map.Entry<JDKResource, Void> o1, Map.Entry<JDKResource, Void> o2) {
@@ -757,16 +614,290 @@ public class JDKContext extends Context<JDKResource> {
 ```
 -->
 
---
+---
+# Структура ресурсов
 
-Структура ресурсов
-* GlobalContext: обратный порядок регистрации
+
+<div style="margin-top:2em">
+.center[
+![](ctxorder2.svg)
+]
+</div>
+
+<!--* GlobalContext: обратный порядок регистрации
   * JDKContext: приоритет
       * внутри приоритета: обратный порядок регистрации
   * ... пользовательские Resource ...
+-->
+---
+# Использование API 
+
+Не обязательно!
+
+--
+
+Может использоваться:
+* для объекта
+* класса (обновление статических полей)
+* модуля приложения
+* приложения
+
+--
+
+`Context.register()` создаёт слабую ссылку
+* не влияет на достижимость, объекты могут быть собраны GC
+* afterRestore гарантирован, если был вызван beforeCheckpoint
 
 ---
-# JarFile Cache
+# JVM
+
+* CRIU для реализации Checkpoint и Restore
+  * JVM не зависит от CRIU напрямую
+
+--
+* не CRIU:
+  * симуляция Checkpoint, немедленный Restore 
+      * для разработки самого CRaC
+      * или приложений
+      * основа для будущих реализаций
+--
+  * симуляция Checkpoint, пауза
+      * эффекты с реальным временем
+      * основа для снэпшотов VM, docker pause, ...
+
+???
+
+* Run native CRaC checks after failed beforeCheckpoint  integrated
+
+---
+# CRIU
+
+Unprivileged Restore!
+
+С контролeм PID на Checkpoint и Restore
+* PID не должен меняться
+  * Реализация Hotspot, libc, CRIU, ...
+  * `j.l.ProcessHandle` (?) (JDK9+)
+--
+
+* Linux: установить PID -- привелегированная операция
+
+--
+* PID bumping
+  * PID выдаются последовательно
+  * создавать пустые треды/процессы
+
+--
+* Обеспечить
+  * PID должен быть небольшим на Checkpoint
+  * PID должен быть свободен на Restore
+
+---
+# AWS Java Lambda on CRaC
+
+.center[
+![](./lambda-depl.png)
+]
+
+---
+# AWS Java Lambda on CRaC
+
+https://github.com/CRaC/example-lambda
+* Управление PID, оключить CDS для CRaC
+* Ограничить io/cpu для локального тестирования
+* Компрессия образа CRaC
+
+---
+# AWS Java Lambda on CRaC
+
+https://github.com/CRaC/example-lambda
+
+.center[
+![:style margin-top:2em;height:280px](lambda.png)
+]
+
+<!--
+Baseline:
+REPORT RequestId: 550bbb30-3f20-4068-82d5-fc70dc507ec7	Duration: 119.90 ms	Billed Duration: 2068 ms	Memory Size: 512 MB	Max Memory Used: 106 MB	Init Duration: 1947.78 ms
+
+
+CRaC:
+REPORT RequestId: aefb144a-0d5b-4ff3-8997-4e8fba1d69e3	Duration: 51.91 ms	Billed Duration: 531 ms	Memory Size: 396 MB	Max Memory Used: 170 MB	Init Duration: 478.78 ms
+-->
+
+---
+# Restore с аргументами
+
+```sh
+java -XX:CRaCCheckpointTo=image ...
+```
+<code class="sh hljs bash remark-code">
+java -XX:CRaCRestoreFrom=image **-Dprop=val Class arg1 arg2 ...**
+</code>
+
+
+.center[
+![](./time-args.svg)
+]
+
+<!--
+<div style="margin-top: 1em; margin-right: 60px; text-align: right">
+  <img src=./time-args.svg />
+</div>
+</p>
+-->
+
+---
+# Javac on CRaC
+
+```java
+com.sun.tools.javac.Main.compile(checkpointArgs);
+if (checkpoint())
+  Core.checkpointRestore();
+```
+
+Workflow:
+```sh
+java -XX:CRaCCheckpointTo=image Compile CompileAndSaveTheData.java
+java -XX:CRaCRestoreFrom=image  Compile CompileFast.java
+```
+
+---
+# Javac on CRaC
+
+```java
+com.sun.tools.javac.Main.compile(checkpointArgs);
+if (checkpoint())
+  Core.checkpointRestore();
+```
+
+```sh
+java -XX:CRaCCheckpointTo=image Compile java.base/** java.desktop/** java.xml/**
+java -XX:CRaCRestoreFrom=image  Compile HelloWorld.java
+```
+.center[
+![:style height:380px](javac1.png)
+]
+
+
+---
+# Javac on CRaC
+
+```sh
+java -XX:CRaCCheckpointTo=image Compile -n 10000 HelloWorld.java
+java -XX:CRaCRestoreFrom=image  Compile          HelloWorld.java
+```
+.center[
+![:style height:380px](javac.png)
+]
+
+<!--
+`javac HelloWorld.java`
+```
+real    0m0.336s
+user    0m0.800s
+sys     0m0.066s
+```
+
+`javac java.base/ java.desktop/ java.xml/`
+
+```
+real    0m0.100s
+user    0m0.225s
+sys     0m0.078s
+```
+
+`10000 javac HelloWorld.java`
+```
+real    0m0.059s
+user    0m0.049s
+sys     0m0.063s
+```
+-->
+---
+# CRaC: Work in Progress
+
+CRaC и время:
+ * java.lang.\*::\*(int timeout) успешно переживают Checkpoint и Restore
+ * делается в Safepoint
+   * [Safepoint — и пусть весь мир подождёт (Андрей Паньгин, JPoint 2020](https://2020.jpoint.ru/2020/talks/2esmzjtfp9s1vu4tgxlye2/)
+ * ... ?
+
+--
+
+CRaC и UI: https://github.com/openjdk/crac/pull/19
+* успшный Checkpoint на Linux/X11
+* можно нарисовать новый интерфейс после Restore
+
+
+---
+# Spring Boot Example
+
+`io.github.crac.*` в Мaven Сentral:
+
+.center[
+![](./spring-example.png)
+]
+
+---
+# Micronaut Example
+
+.center[
+![](micronaut-example.png)
+]
+
+   <!--background-image: url(micronaut-example.png)-->
+---
+# CRaC в mainline Quarkus!
+
+<div style="margin:3em 0 3em 0">
+.center[
+![](./quarkus-pr.png)
+]
+</div>
+
+Планируется в v2.10+
+
+???
+
+Волонтёры
+
+<!--
+<div style="margin-top: 5em">
+.center[
+github.com/crac: волонтёры приветствуются
+]
+</div>
+-->
+---
+# Выводы: Project CRaC
+
+Код: [openjdk.org/projects/crac](https://openjdk.org/projects/crac)
+* Билды: [github.com/CRaC/openjdk-builds/releases](https://github.com/CRaC/openjdk-builds/releases)
+
+Примеры: [github.com/CRaC/](https://github.com/CRaC/)
+* [example-spring-boot](https://github.com/CRaC/example-spring-boot)
+* [example-quarkus](https://github.com/CRaC/example-quarkus)
+* [example-micronaut](https://github.com/CRaC/example-micronaut)
+* [example-lambda](https://github.com/crac/example-lambda)
+
+Рассылка: [mail.openjdk.org/mailman/listinfo/crac-dev](https://mail.openjdk.org/mailman/listinfo/crac-dev)
+
+???
+
+Спасибо
+
+участникам мейллиста, репы, опенждк, ...
+
+Азула
+
+---
+class: center, middle
+
+# Bonus
+
+---
+# JarFile Cache & ...
 
 Quarkus: кеширует открытые JarFileы
 * нельзя Checkpoint
@@ -813,227 +944,14 @@ RefQueue: новый метод `waitForQueueProcessed(nThreads)`
 
 Отделён от интерфейса RefQueue
 
----
-# API 
-
-Не обязтаелен!
-
-Может быть использован
-* для объекта
-* класса (обновление статических полей)
-* модуля приложения
-* приложения
-
----
-# JVM
-
-* CRIU для реализации Checkpoint и Restore
-  * JVM не зависит от CRIU напрямую
-
---
-* не CRIU:
-  * симуляция Checkpoint, немедленный Restore 
-      * для разработки самого CRaC
-      * или приложений
-      * основа для будущих реализаций
---
-  * симуляция Checkpoint, пауза
-      * эффекты с реальным временем
-      * основа для снэпшотов VM, docker pause, ...
-
-???
-
-* Run native CRaC checks after failed beforeCheckpoint  integrated
-
----
-# CRIU
-
-Unprivileged Restore!
-
-С контролeм PID на Checkpoint и Restore
-* PID не должен меняться
-  * Реализация Hotspot, libc, CRIU, ...
-  * `j.l.ProcessHandle` (?) (JDK9+)
---
-
-* Linux: установить PID -- привелегированная операция
-
---
-* PID bumping
-  * PID выдаются последовательно
-  * создавать пустые треды/процессы
-
---
-* Обеспечить
-  * PID должен быть небольшим, но больше последнего
-  * PIDы должны быть свободными
-
----
-# AWS Lambda 
-
-.center[
-![](./lambda-depl.png)
-]
-
----
-# AWS Lambda
-
-https://github.com/CRaC/example-lambda
-* Управление PID, оключить CDS для CRaC
-* Ограничить io/cpu для локального тестирования
-* Компрессия образа CRaC
-
----
-# AWS Lambda
-
-https://github.com/CRaC/example-lambda
-
-.center[
-![:style margin-top:2em;height:280px](lambda.png)
-]
 
 <!--
-Baseline:
-REPORT RequestId: 550bbb30-3f20-4068-82d5-fc70dc507ec7	Duration: 119.90 ms	Billed Duration: 2068 ms	Memory Size: 512 MB	Max Memory Used: 106 MB	Init Duration: 1947.78 ms
-
-
-CRaC:
-REPORT RequestId: aefb144a-0d5b-4ff3-8997-4e8fba1d69e3	Duration: 51.91 ms	Billed Duration: 531 ms	Memory Size: 396 MB	Max Memory Used: 170 MB	Init Duration: 478.78 ms
--->
-
----
-# Restore с аргументами
-
-```sh
-java -XX:CRaCCheckpointTo=image ...
-```
-<code class="sh hljs bash remark-code">
-java -XX:CRaCRestoreFrom=image **-Dprop=val Class arg1 arg2 ...**
-</code>
-
-
-.center[
-![](./time-args.svg)
-]
-
-<!--
-<div style="margin-top: 1em; margin-right: 60px; text-align: right">
-  <img src=./time-args.svg />
-</div>
-</p>
--->
-
----
-# javac on CRaC
-
-```java
-com.sun.tools.javac.Main.compile(checkpointArgs);
-if (checkpoint())
-  Core.checkpointRestore();
-```
-
-Workflow:
-```sh
-java -XX:CRaCCheckpointTo=image Compile CompileAndSaveTheData.java
-
-java -XX:CRaCRestoreFrom=image Compile CompileFast.java
-```
-
----
-# javac on CRaC
-
-```java
-com.sun.tools.javac.Main.compile(checkpointArgs);
-if (checkpoint())
-  Core.checkpointRestore();
-```
-
-Например, Checkpoint:
-
-```sh
-java -XX:CRaCCheckpointTo=image Compile java.base/** java.desktop/** java.xml/**
-```
-```sh
-java -XX:CRaCCheckpointTo=image Compile -N HelloWorld.java
-```
-
----
-# javac on CRaC
-
-```sh
-java -XX:CRaCRestoreFrom=image Compile HelloWorld.java
-```
-.center[
-![:style height:380px](javac.png)
-]
-
-<!--
-`javac HelloWorld.java`
-```
-real    0m0.336s
-user    0m0.800s
-sys     0m0.066s
-```
-
-`javac java.base/ java.desktop/ java.xml/`
-
-```
-real    0m0.100s
-user    0m0.225s
-sys     0m0.078s
-```
-
-`10000 javac HelloWorld.java`
-```
-real    0m0.059s
-user    0m0.049s
-sys     0m0.063s
-```
--->
----
-# CRaC: Work in Progress
-
-CRaC и время:
- * java.lang.\*::\*(int timeout) успешно переживают Checkpoint и Restore
- * делается в Safepoint
- * ... ?
-
---
-
-CRaC и UI: https://github.com/openjdk/crac/pull/19
-* успшный Checkpoint на Linux/X11
-* можно нарисовать новый интерфейс после Restore
-
-
----
-# github.com/crac
-
-Пакеты `io.github.crac.**` в Мaven Сentral
-* micronaut
-* Tomcat Embed
-
---
-
-Spring Boot не требует модификаций
-
---
-
-CRaC в mainline Quarkus!
-* quarkus 2.10+ (планируется)
-
----
-# Project CRaC
-
-https://openjdk.java.net/projects/crac
-
-https://github.com/crac
-
 <div style="margin: 9em">
 .center[
 Спасибо!
 ]
 </div>
-
+-->
 
 ---
 exclude: true

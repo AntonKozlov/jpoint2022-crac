@@ -50,8 +50,8 @@
 }
 
 @font-face {
-	font-family: "DjvuSansMono";
-	src: url("./DejaVuSansMono.ttf");
+	font-family: "JBMono";
+	src: url("./JetBrainsMono-Medium.ttf");
 }
 
 @font-face {
@@ -65,18 +65,25 @@
 }
 
 .remark-code, .remark-inline-code {
-	font-family: 'DjvuSansMono'
+	font-family: 'JBMono'
 }
 
 .halfmargin pre {
 	margin: 0.5em 0em 0em 0em;
 }
 
+.zeromargin p {
+	margin: 0;
+}
+
+
 /* title */
 
 .remark-slide-content.title {
-	background-image: url(AzulSlideIntro.png);
-	background-size: contain;
+	/*background-image: url(AzulSlideIntro.png);
+	background-size: contain;*/
+	background-color: #162241;
+
 }
 
 /*.remark-slide-content.title .content {*/
