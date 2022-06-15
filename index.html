@@ -22,13 +22,13 @@ count: false
 
 ???
 
-Вспомним, что это такое,
-я дам краткий и высокоуровневый апдейт по текущему состоянию
-какие проблемы мы видим и как решаем
+* что такое
+* высокоуровневый апдейт
+* некоторые проблемы, как решаем
 
-продолжим с того, на чём остановились на прошлом жокере (прошло уже больше полутора лет)
-
-Вспоним место cracа в мире жавы
+Подолжим:
+* где оставновились на Жокере
+* место крака
 
 ---
 # Проблема start-up
@@ -39,13 +39,9 @@ count: false
 
 ???
 
-Жава программы стартуют не мгновенно, и это многих раздражает.
-
-Некоторых прямо бесит, когда они платят за ЦПУ в каком нибудь облаке
-
-Давайте формально назовём точкой завершения стартапа, когда система готова принять первый запрос от пользователя.
-
-Всё остальное время, до этой зелёной стрелки, время пользователю не полезное, и мы хотим двинуть эту зелёную стрелку как можно ближе к началу
+* жава программы стартуют не мгновенно
+* формально startup
+* двинуть стрелку
 
 ---
 # Проблема start-up
@@ -60,27 +56,20 @@ count: false
   - из сети
   - сгенерировать
 
+???
 
----
-# Проблема start-up / warm-up
+Мешает: фундаментальное свойство Java -- class loading
+* что такое
+* программа определяет сама себя
+* программа растёт
 
-.vert.center[
-![](time2.svg)
-]
+Что можно сделать
 
----
-# Проблема start-up / warm-up
-
-.vert.center[
-![](time1.svg)
-]
-
-.center[JIT нужен байткод]
 ---
 # Class Data Sharing
 
 * распознавать класс при запросе на загрузку
-* использовать предподоготовленный классы 
+* использовать предподготовленный классы 
 
 .center[
 ![](time-cds.svg)
@@ -89,6 +78,33 @@ count: false
 [Class data sharing in the HotSpot VM (Volker Simonis, JBreak 2018)](https://2018.jbreak.ru/en/talks/76so01njvm2a0eqgagysm/)
 
 JEP-350 (JDK 13): Dynamic CDS Archives
+
+???
+
+Хватит ли это?..
+
+---
+# Проблема start-up / warm-up
+
+.vert.center[
+![](time2.svg)
+]
+
+.center[JIT нужен байткод]
+
+???
+
+Нет
+* JIT основа производительности
+* JIT оперирует только над уже загруженным кодом
+* Включается только для важного кода
+
+---
+# Проблема start-up / warm-up
+
+.vert.center[
+![](time1.svg)
+]
 
 <!--
 Just-in-Time compiler: 
@@ -140,14 +156,14 @@ class-loading
 
 ???
 
-Фундаментальную проблему решает статическим анализом
-
-Иногда анализ не проходит, и нужно граалю помогать
-
-Конфиг файлы, аннотации -- это метаязык, котороый объясняет Граалю, как ведёт себя жава код, сложный жава код, который опирается на динамические фичи свойства жавы
+* Фундаментальная проблема - статическим анализом
+* Иногда анализ не проходит, и нужно граалю помогать
+* Конфиг файлы, аннотации -- это метаязык.
 
 
 <!--
+, котороый объясняет Граалю, как ведёт себя жава код, сложный жава код, который опирается на динамические фичи свойства жавы
+
 For some time already, there is an Ahead of Time compilation, and Graal Native Image is a real project implementing that.
 
 It relies on Closed World assumption, that allows to analyze and understand the program from the very start till the very end
@@ -249,7 +265,17 @@ https://quarkus.io/guides/writing-extensions:
 
 ???
 
-In Project CRac, we rely on such concepts as Checkpoint and Restore.
+Решаем с другой стороны
+* вместо анализа - настоящий прогон
+* выбираем точку для сохранения
+* сохраняем в набор файлов
+* после восстановления, точно такая же Hotspot JVM, продолжает исполнение с той же точки
+  * куча
+  * треды
+  * класс
+  * JIT
+
+<!--In Project CRac, we rely on such concepts as Checkpoint and Restore.
 
 The idea is following.
 
@@ -270,6 +296,7 @@ We may say that once the instance is restored, the startup is done.
 Since you decide when to do checkpoint and that all jit compilations are available right at restore, that is also the point when warmup is complete.
 
 So, the only question, how long does restore take?
+-->
 
 <!--
 Checkpoint ~~ a VM snapshot
@@ -284,48 +311,51 @@ Checkpoint ~~ a VM snapshot
 ![](time-coordination.svg)
 ]
 
+???
+
+Не имело бы большого смысла уметь восстанавливать образ единжды. 
+
+Мы должны уметь это делать много раз и параллельно. 
+
+Мы прямо сегодня увидим, что сделать это прозрачно для приложения в самом общем смысле невозомжно
+
 --
 
 Приложение _может_ знать о Checkpoint и Restore
 * обрабатывать эти события как угодно
 ???
 
-The cooratination provides applications a sense of Checkpoint and Restore events and allows apps to react on these events.
-
-For example, the restored instance may find changes in the environment that happened since the checkpoint.
-
-A microservice can register in the bigger system, orchestrator or work distributor.
+* основа КРаКа -- координация
+* приложение знает о Checkpointе и Restore. 
+  * На Ресторе обновить знания о внешнем мире и о задаче 
+    * микросервис регистрируется 
+    * перечитать конфиг логгинга
+* координация позволяет сделать образы гибкими
 
 --
 
 * участвовать: приложение может отменить Checkpoint
+
 ???
 
-another important example is the application which state does not make sense for checkpoint.
-
-For example, if the Checkpoint is inittiaed asynchroneously, but the app is in the middle of processing request.
-
-In this case, the app may communicate to JVM that the checkpoint is not possible at the moment.
+* приложение даёт обратную связь 
+  * может отменить чекпоинт, если образ не имеет смысла или вредно сохранить
+    * сервисная операция -- будет доделываться каждый рестор
+    * может отменить или задержать чекпоинт, до конца операции. 
 
 --
-
-
 
 Приложение _должно_ не иметь сетевых соединений, открытых файловых дескрипторов, ...
 
 ???
+* Со стороны JVM - некоторые состояния являются опасными
+* сетевое соединение / файл - зависимость от внешнего мира (не может контроллироваться JVM)
+* не фактчто прилжоение готово обработать изменение в состоянии внешнего мира
+* индикация готовносить -- разорвать связи с внешинм миром; переоткрыть после рестора
 
-Actually, from JVM point of view, we may say that some application states are not good for checkpoint.
+координация позволяет сделать образы надёжными.
 
-We detect network connections, open file handleers, that is, every links with the extern to JVM world. 
-
-If there is a such link, checkpoint is aborted by the JVM, as the application is likely not ready for a remote host to go down, or a file to be removed on the restore.
-
-As the indication that application is ready to handle those changes , we require all links with the external world to be removed on checkpoint and reesatblished back explicitly on checkpoint..
-
-That is, application and JVM work together to ensure the state makes sense to checkpoint and it is roboust to changes in the environment on restore.
-
-Otherwise, the image just won't be created.
+А если состояние приложение не позволяет сделать образ гибким и надежным, такой образ просто не должен быть создан. 
 
 ---
 <!--# Старт Java
@@ -367,6 +397,8 @@ java -Xlog:class+path=info -XX:+CountBytecodes -XX:+PrintCompilation
 --- - --- <]
    . .   .     skip
 ```
+
+
 
 ![](./cds.png)
 
@@ -503,16 +535,23 @@ public class RandomUser {
     }
 }
 ```
-(Примерный код!)
+???
+
+т.е. все рандомы в системы требуют явной обработки?
+
+А если мы используем случайные числа для генерации каких-нибудь секурных штук?
 
 ---
 # `java.security.SecureRandom`
 
+Координируются:
 * нельзя предсказать seed после восстановления
 * нельзя считать seed из файла образа
---
 
-* объект блокируется между beforeCheckpoint и afterRestore
+---
+# `java.security.SecureRandom`
+
+Объекты блокируются между beforeCheckpoint и afterRestore
 
 .halfmargin[
 ```java
@@ -534,6 +573,9 @@ public class RandomUser {
 ```
 ]
 
+???
+
+Делает это как жава пользователь КРаКа. Вы можете сделать такое же для своих sensetive данных
 
 ---
 # NativePRNG
@@ -542,12 +584,13 @@ Cryptographically Strong RNG -- (?)RNG
 * для скорости: PRNG + энтропия
 * энтропия дорогая и имеет свойство заканчиваться
 * `j.s.SecureRandom`ы получают энтропию из NativePRNG
-   * нужно сделать Resource
+   * NativePRNG должен координироваться
 
 ![](./nativeprng.svg)
 
   <!--* /dev/random, /dev/urandom на Linux-->
   
+???
 
 ---
 
@@ -615,6 +658,22 @@ public class JDKContext extends Context<JDKResource> {
     }
 }
 ```
+
+
+???
+
+Контекст:
+* получить нотификацию 
+* распределить её между уже своими ресурсами
+  * выбирая порядок нотификаций
+
+Мы предполагаем, что модули приложений могут создавать свои контексты со своими порядками
+
+Например, в JDK для ресурсов мы указываем приоритет, более прироритетные ресурсы обрабатываются вместе раньше, чем низкоприоритетные
+
+* Чтобы было понятнее
+* Это предз
+
 <!--
 # JDKContext
 
@@ -656,6 +715,13 @@ public class JDKContext extends Context<JDKResource> {
       * внутри приоритета: обратный порядок регистрации
   * ... пользовательские Resource ...
 -->
+
+???
+
+Структура зарегистрированных ресурсов основана на порядке регистрации
+
+В деталях, beforeCheckpoint напоминают деинициализацию и производятся в обратном порядке регистрации
+
 ---
 # Использование API 
 
@@ -730,9 +796,10 @@ Unprivileged Restore!
 # AWS Java Lambda on CRaC
 
 https://github.com/CRaC/example-lambda
-* Управление PID, оключить CDS для CRaC
+* Управлять PID
+* Отключить CDS для CRaC
+* Сжать образ для CRaC
 * Ограничить io/cpu для локального тестирования
-* Компрессия образа CRaC
 
 ---
 # AWS Java Lambda on CRaC
@@ -751,6 +818,16 @@ REPORT RequestId: 550bbb30-3f20-4068-82d5-fc70dc507ec7	Duration: 119.90 ms	Bille
 CRaC:
 REPORT RequestId: aefb144a-0d5b-4ff3-8997-4e8fba1d69e3	Duration: 51.91 ms	Billed Duration: 531 ms	Memory Size: 396 MB	Max Memory Used: 170 MB	Init Duration: 478.78 ms
 -->
+
+---
+# Restore с аргументами
+
+```sh
+java -XX:CRaCCheckpointTo=image ...
+```
+```sh
+java -XX:CRaCRestoreFrom=image
+```
 
 ---
 # Restore с аргументами
@@ -841,6 +918,10 @@ user    0m0.049s
 sys     0m0.063s
 ```
 -->
+???
+4 раза от оптимизированной версии
+
+16 раз от базы
 ---
 # CRaC: Work in Progress
 
